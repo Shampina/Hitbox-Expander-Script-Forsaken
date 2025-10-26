@@ -1,0 +1,195 @@
+-- WARNING: Use At Your Own Risk.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local gui = Instance.new("ScreenGui")
+gui.Name = "HitboxVisualizerGUI"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+-- Simple UI: Toggle + scale input
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 220, 0, 110)
+frame.Position = UDim2.new(0, 12, 0, 12)
+frame.BackgroundTransparency = 0.35
+frame.BackgroundColor3 = Color3.fromRGB(20,20,20)
+frame.BorderSizePixel = 0
+frame.Parent = gui
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -12, 0, 26)
+title.Position = UDim2.new(0, 6, 0, 6)
+title.BackgroundTransparency = 1
+title.TextColor3 = Color3.fromRGB(255,255,255)
+title.Text = "Hitbox Visualizer (Studio)"
+title.Font = Enum.Font.SourceSansBold
+title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = frame
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(1, -12, 0, 30)
+toggleBtn.Position = UDim2.new(0, 6, 0, 36)
+toggleBtn.Text = "Show Hitboxes: OFF"
+toggleBtn.Parent = frame
+toggleBtn.Font = Enum.Font.SourceSans
+toggleBtn.TextSize = 14
+
+local inputLabel = Instance.new("TextLabel")
+inputLabel.Size = UDim2.new(0.5, -8, 0, 18)
+inputLabel.Position = UDim2.new(0, 6, 0, 74)
+inputLabel.BackgroundTransparency = 1
+inputLabel.TextColor3 = Color3.fromRGB(220,220,220)
+inputLabel.Text = "Scale (multiplier):"
+inputLabel.Font = Enum.Font.SourceSans
+inputLabel.TextSize = 12
+inputLabel.TextXAlignment = Enum.TextXAlignment.Left
+inputLabel.Parent = frame
+
+local scaleBox = Instance.new("TextBox")
+scaleBox.Size = UDim2.new(0.5, -8, 0, 18)
+scaleBox.Position = UDim2.new(0.5, 2, 0, 74)
+scaleBox.Text = "1.0"
+scaleBox.ClearTextOnFocus = false
+scaleBox.PlaceholderText = "1.0"
+scaleBox.Parent = frame
+scaleBox.Font = Enum.Font.SourceSans
+scaleBox.TextSize = 12
+
+-- Table to hold created SelectionBoxes
+local selectionMap = {}  -- [part] = selectionBox
+local enabled = false
+
+local function removeAllSelections()
+	for part, sel in pairs(selectionMap) do
+		if sel and sel.Parent then sel:Destroy() end
+	end
+	selectionMap = {}
+end
+
+local function createSelectionForPart(part)
+	if not part or not part:IsA("BasePart") then return end
+	if selectionMap[part] then return end
+	local sel = Instance.new("SelectionBox")
+	sel.Adornee = part
+	sel.LineThickness = 0.01
+	sel.SurfaceColor3 = Color3.fromRGB(255, 0, 0)
+	sel.Color3 = Color3.fromRGB(255, 0, 0)
+	sel.Transparency = 0.5
+	sel.Parent = part -- parent to part so it's visible in Play Solo; in studio this is local observation
+	selectionMap[part] = sel
+end
+
+local function traverseAndMark(model)
+	if not model then return end
+	for _, obj in pairs(model:GetDescendants()) do
+		if obj:IsA("BasePart") and obj.Name ~= "HumanoidRootPart" then
+			-- optionally focus only on HumanoidRootPart or all parts
+			createSelectionForPart(obj)
+		end
+	end
+end
+
+local function updateVisuals()
+	removeAllSelections()
+	local scale = tonumber(scaleBox.Text) or 1
+	-- find characters in workspace (models with Humanoid)
+	for _, model in pairs(workspace:GetChildren()) do
+		if model:IsA("Model") and model:FindFirstChildOfClass("Humanoid") then
+			-- show selection boxes on important parts (Head, Torso/UpperTorso/LowerTorso, HumanoidRootPart)
+			local hrp = model:FindFirstChild("HumanoidRootPart")
+			local head = model:FindFirstChild("Head")
+			local torso = model:FindFirstChild("Torso") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("LowerTorso")
+			-- You can mark whichever parts you want to visualize
+			if hrp then createSelectionForPart(hrp) end
+			if head then createSelectionForPart(head) end
+			if torso then createSelectionForPart(torso) end
+			-- If you want a visual "expanded box" for testing only, we avoid changing server hitboxes.
+			-- Instead, we add SelectionBoxes to invisible temporary parts (only in Play Solo this is safe)
+			if enabled and tonumber(scale) and scale > 0 and hrp then
+				-- create a temporary local part parented to workspace (Studio / Play Solo only)
+				local tmpName = "_LOCAL_HITBOX_VIS_" .. model.Name
+				local tmp = workspace:FindFirstChild(tmpName)
+				if not tmp then
+					tmp = Instance.new("Part")
+					tmp.Name = tmpName
+					tmp.Anchored = true
+					tmp.CanCollide = false
+					tmp.Transparency = 1
+					tmp.Size = hrp.Size * scale
+					tmp.CFrame = hrp.CFrame
+					tmp.Parent = workspace
+					-- attach a selection box to tmp
+					local sel = Instance.new("SelectionBox")
+					sel.Adornee = tmp
+					sel.Parent = tmp
+					sel.LineThickness = 0.01
+					sel.Transparency = 0.6
+					selectionMap[tmp] = sel
+				else
+					tmp.Size = hrp.Size * scale
+					tmp.CFrame = hrp.CFrame
+					-- ensure selection exists
+					if not selectionMap[tmp] then
+						local sel = Instance.new("SelectionBox")
+						sel.Adornee = tmp
+						sel.Parent = tmp
+						selectionMap[tmp] = sel
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Update loop: refresh visuals only when enabled
+RunService.Heartbeat:Connect(function()
+	if enabled then
+		-- keep temporary boxes following characters
+		updateVisuals()
+	else
+		-- clean up any temporary parts if present
+		for _, obj in pairs(workspace:GetChildren()) do
+			if type(obj.Name) == "string" and obj.Name:sub(1,17) == "_LOCAL_HITBOX_VIS_" then
+				obj:Destroy()
+			end
+		end
+	end
+end)
+
+toggleBtn.MouseButton1Click:Connect(function()
+	enabled = not enabled
+	if enabled then
+		toggleBtn.Text = "Show Hitboxes: ON"
+		updateVisuals()
+	else
+		toggleBtn.Text = "Show Hitboxes: OFF"
+		removeAllSelections()
+		-- remove temp visuals
+		for _, obj in pairs(workspace:GetChildren()) do
+			if type(obj.Name) == "string" and obj.Name:sub(1,17) == "_LOCAL_HITBOX_VIS_" then
+				obj:Destroy()
+			end
+		end
+	end
+end)
+
+-- Update visuals when scale changes (simple debounce)
+scaleBox.FocusLost:Connect(function(enterPressed)
+	if enabled then
+		updateVisuals()
+	end
+end)
+
+-- Clean up on character respawn
+player.CharacterAdded:Connect(function()
+	if enabled then
+		wait(0.2)
+		updateVisuals()
+	end
+end)
+
+-- Helpful note for the user
+print("Hitbox Visualizer loaded. Use toggle to show/hide.
